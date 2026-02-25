@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/jellydator/ttlcache/v3"
 	"github.com/miekg/dns"
@@ -30,11 +31,12 @@ func removeECSOption(msg *dns.Msg) {
 
 // return: dns response, cached flag, error
 func (a *App) lookup(server string, online bool, req *dns.Msg) (*dns.Msg, bool, error) {
-	sHash := server
+	var sHash strings.Builder
+	sHash.WriteString(server)
 	for _, q := range req.Question {
-		sHash += q.String()
+		sHash.WriteString(q.String())
 	}
-	qHash := sha1.Sum([]byte(sHash))
+	qHash := sha1.Sum([]byte(sHash.String()))
 
 	if a.dnsCache != nil {
 		m := a.dnsCache.Get(qHash, ttlcache.WithDisableTouchOnHit[[sha1.Size]byte, []byte]())
