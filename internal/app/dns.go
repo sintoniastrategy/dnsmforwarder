@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"crypto/sha1"
@@ -29,15 +29,15 @@ func removeECSOption(msg *dns.Msg) {
 }
 
 // return: dns response, cached flag, error
-func lookup(server string, online bool, req *dns.Msg) (*dns.Msg, bool, error) {
+func (a *App) lookup(server string, online bool, req *dns.Msg) (*dns.Msg, bool, error) {
 	sHash := server
 	for _, q := range req.Question {
 		sHash += q.String()
 	}
 	qHash := sha1.Sum([]byte(sHash))
 
-	if dnsCache != nil {
-		m := dnsCache.Get(qHash, ttlcache.WithDisableTouchOnHit[[sha1.Size]byte, []byte]())
+	if a.dnsCache != nil {
+		m := a.dnsCache.Get(qHash, ttlcache.WithDisableTouchOnHit[[sha1.Size]byte, []byte]())
 		if m != nil {
 			resp := new(dns.Msg)
 			err := resp.Unpack(m.Value())
@@ -47,30 +47,30 @@ func lookup(server string, online bool, req *dns.Msg) (*dns.Msg, bool, error) {
 		}
 	}
 
-	if !online && !upstreamIgnoreStatus {
+	if !online && !a.cfg.UpstreamIgnoreStatus {
 		return nil, false, errors.New("upstream offline, will not try to make request")
 	}
 
 	removeECSOption(req)
 
-	resp, _, err := dnsClient.Exchange(req, server)
+	resp, _, err := a.dnsClient.Exchange(req, server)
 
-	if dnsCache != nil && err == nil && resp != nil && resp.Rcode == dns.RcodeSuccess {
+	if a.dnsCache != nil && err == nil && resp != nil && resp.Rcode == dns.RcodeSuccess {
 		m, err := resp.Pack()
 		if err == nil && m != nil {
-			dnsCache.Set(qHash, m, 0)
+			a.dnsCache.Set(qHash, m, 0)
 		}
 	}
 	return resp, false, err
 }
 
-func dnsReqHandler(w dns.ResponseWriter, req *dns.Msg) {
+func (a *App) dnsReqHandler(w dns.ResponseWriter, req *dns.Msg) {
 	var resp *dns.Msg
 	var respErr error
 
 	origin := CanonAddrFromStringSilent(w.RemoteAddr().String())
-	upstream, _ := originsToNS.Load(CanonAddrFromStringSilent(w.RemoteAddr().String()))
-	_, upstreamOnline := nsUpstreams.Load(upstream)
+	upstream, _ := a.originsToNS.Load(CanonAddrFromStringSilent(w.RemoteAddr().String()))
+	_, upstreamOnline := a.nsUpstreams.Load(upstream)
 
 	reqId := fmt.Sprintf("%v/%v/%v", req.Id, origin, upstream)
 	log.Printf("[dns.reqid=%v] received", reqId)
@@ -78,7 +78,7 @@ func dnsReqHandler(w dns.ResponseWriter, req *dns.Msg) {
 	switch req.Opcode {
 	case dns.OpcodeQuery, dns.OpcodeIQuery:
 		var cached bool
-		resp, cached, respErr = lookup(upstream.String(), upstreamOnline, req)
+		resp, cached, respErr = a.lookup(upstream.String(), upstreamOnline, req)
 		if cached {
 			log.Printf("[dns.reqid=%v] got cached response", reqId)
 		}
@@ -89,9 +89,9 @@ func dnsReqHandler(w dns.ResponseWriter, req *dns.Msg) {
 		log.Printf("[dns.reqid=%v] forward error: %v", reqId, respErr)
 	} else if resp != nil {
 		resp.SetReply(req)
-		if dnsRewriteTTL > 0 {
+		if a.cfg.DNSRewriteTTL > 0 {
 			for _, rr := range resp.Answer {
-				rr.Header().Ttl = uint32(dnsRewriteTTL)
+				rr.Header().Ttl = uint32(a.cfg.DNSRewriteTTL)
 			}
 		}
 	} else {

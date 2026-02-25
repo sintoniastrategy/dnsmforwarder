@@ -1,4 +1,4 @@
-package rwmutex_map
+package syncmap
 
 import (
 	"sync"
